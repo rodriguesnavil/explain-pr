@@ -7,6 +7,7 @@ const SKIP_PATTERNS = [
   { kind: 'Generated', why: 'Generated code; read its source instead.', re: /(\.min\.(js|css)$|\.pb\.go$|_pb2\.py$|\.generated\.|(^|\/)generated\/|(^|\/)__generated__\/|\.g\.dart$)/ },
   { kind: 'Snapshots', why: 'Test snapshots that follow from the code change.', re: /(__snapshots__\/|\.snap$)/ },
   { kind: 'Build output', why: 'Build artifact; not source.', re: /(^|\/)(?:dist|build|out|\.next|\.nuxt|\.output)\// },
+  { kind: 'Task file', why: 'Describes what was intended, not what was built.', re: /(^|\/)(TASK\.md|\.task\.md|\.agent\/plan\.md|\.agent\/intent\.md|\.claude\/intent\.md)$/ },
 ]
 
 export function initExplain(meta, diffText) {

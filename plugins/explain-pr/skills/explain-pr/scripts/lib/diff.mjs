@@ -7,7 +7,21 @@ const HUNK_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)$/
 // For non-renames X == Y, so we find the unique split where both halves are equal.
 // Falls back to the first " b/" split when no equal-halves split exists (renames).
 function parseDiffGitPaths(line) {
-  const content = line.slice('diff --git '.length) // "a/X b/Y"
+  const content = line.slice('diff --git '.length) // "a/X b/Y" or "a/X" "b/Y"
+
+  // Handle fully-quoted format: "a/path" "b/path" (git quotes non-ASCII paths)
+  if (content.startsWith('"')) {
+    const sep = content.indexOf('" "')
+    if (sep !== -1 && content.endsWith('"')) {
+      const a = unquote(content.slice(0, sep + 1))
+      const b = unquote(content.slice(sep + 2))
+      return {
+        oldPath: a.startsWith('a/') ? a.slice(2) : a,
+        newPath: b.startsWith('b/') ? b.slice(2) : b,
+      }
+    }
+  }
+
   const candidates = []
   let i = content.indexOf(' b/')
   while (i !== -1) {
@@ -84,12 +98,23 @@ export function parseDiff(text) {
       else if (line.startsWith('Binary files ') || line.startsWith('GIT binary patch')) file.binary = true
       else if (line.startsWith('--- ')) {
         if (line === '--- /dev/null') file.status = 'added'
-        else if (line.startsWith('--- a/')) file.oldPath = unquote(line.slice(6))
-        else file.oldPath = unquote(line.slice(4))
+        else {
+          // git diff --no-index appends \t<timestamp>; strip it.
+          // Handle both "a/path" (unquoted) and a/"quoted" (filename quoted, prefix outside).
+          // After unquoting, strip the a/ prefix to get the bare path.
+          const raw = line.slice(4).split('\t')[0]
+          const p = raw.startsWith('a/') ? unquote(raw.slice(2)) : (unquote(raw).startsWith('a/') ? unquote(raw).slice(2) : unquote(raw))
+          if (p === '/dev/null') file.status = 'added'
+          else file.oldPath = p
+        }
       } else if (line.startsWith('+++ ')) {
         if (line === '+++ /dev/null') file.status = 'deleted'
-        else if (line.startsWith('+++ b/')) file.path = unquote(line.slice(6))
-        else file.path = unquote(line.slice(4))
+        else {
+          const raw = line.slice(4).split('\t')[0]
+          const p = raw.startsWith('b/') ? unquote(raw.slice(2)) : (unquote(raw).startsWith('b/') ? unquote(raw).slice(2) : unquote(raw))
+          if (p === '/dev/null') file.status = 'deleted'
+          else file.path = p
+        }
       }
     }
 

@@ -22,6 +22,7 @@ Usage:
       --base <ref>        local: compare against this branch (default: origin's default branch)
       --committed         local: only committed changes since the merge base
       --uncommitted       local: only changes since HEAD (working tree + untracked)
+      --intent <file>     use this file as the intent (overrides auto-detection)
       --cwd <dir>         local: repository folder (default: current folder)
       --out <dir>         work folder (default: $EXPLAIN_PR_HOME or <tmp>/explain-pr/<slug>)
   explain-pr init  <workdir>             write a starter explain.json (one step per file)
@@ -34,7 +35,7 @@ Usage:
 `
 
 const KNOWN_FLAGS = {
-  collect: new Set(['pr', 'repo', 'base', 'committed', 'uncommitted', 'cwd', 'out', 'force']),
+  collect: new Set(['pr', 'repo', 'base', 'committed', 'uncommitted', 'cwd', 'out', 'intent', 'force']),
   init: new Set(['force']),
   check: new Set([]),
   build: new Set(['html', 'md', 'no-md', 'open', 'force']),
@@ -47,7 +48,7 @@ function args(argv) {
     if (a.startsWith('--')) {
       const [k, v] = a.slice(2).split('=')
       if (v !== undefined) out[k] = v
-      else if (argv[i + 1] && !argv[i + 1].startsWith('--') && ['pr', 'repo', 'base', 'cwd', 'out', 'html', 'md'].includes(k)) out[k] = argv[++i]
+      else if (argv[i + 1] && !argv[i + 1].startsWith('--') && ['pr', 'repo', 'base', 'cwd', 'out', 'intent', 'html', 'md'].includes(k)) out[k] = argv[++i]
       else out[k] = true
     } else out._.push(a)
   }
@@ -106,7 +107,7 @@ export function main(argv = process.argv.slice(2)) {
     const ref = o.pr || (o._[0] && parsePrRef(o._[0], o.repo) ? o._[0] : null)
     if (o._[0] && !ref) throw new Error(`"${o._[0]}" is not a PR reference; for a local branch use --base <branch>`)
     const mode = o.uncommitted ? 'uncommitted' : o.committed ? 'committed' : 'branch'
-    const meta = ref ? collectPr({ ref, repo: o.repo, out: o.out }) : collectLocal({ cwd: o.cwd, base: o.base, mode, out: o.out })
+    const meta = ref ? collectPr({ ref, repo: o.repo, out: o.out }) : collectLocal({ cwd: o.cwd, base: o.base, mode, out: o.out, intent: o.intent })
     const s = meta.stats
     console.log(`workdir  ${meta.workDir}`)
     console.log(`change   ${meta.number ? `${meta.repo} #${meta.number}` : `${meta.repo} ${meta.branch} (${meta.mode}, base ${meta.base.ref})`}: ${meta.title}`)

@@ -22,7 +22,7 @@ const CONTEXT_FILES = [
   'CONTRIBUTING.md',
 ]
 const CONTEXT_DIRS = ['.cursor/rules', '.claude/rules', 'docs/adr', 'docs/adrs', 'docs/decisions', 'adr']
-const INTENT_FILES = ['.agent/intent.md', '.claude/intent.md', 'TASK.md', '.task.md']
+const INTENT_FILES = ['.agent/plan.md', '.agent/intent.md', '.claude/intent.md', 'TASK.md', '.task.md']
 const CONFIG_FILES = ['.explain-pr.yaml', '.explain-pr.yml', '.explain-pr.json']
 const MAX_CONTEXT = 30
 const MAX_BUFFER = 256 * 1024 * 1024
@@ -273,7 +273,7 @@ export function collectPr({ ref, repo: repoHint, out }) {
 // ---------- local branch / working tree ----------
 // mode: 'branch' (default: everything since the merge base, including uncommitted and untracked files),
 //       'committed' (merge base..HEAD only), 'uncommitted' (HEAD vs working tree + untracked).
-export function collectLocal({ cwd = process.cwd(), base, mode = 'branch', out }) {
+export function collectLocal({ cwd = process.cwd(), base, mode = 'branch', out, intent }) {
   const root = tryRun('git', ['rev-parse', '--show-toplevel'], { cwd })?.trim()
   if (!root) throw new Error('not inside a git repository')
   const g = (...args) => run('git', args, { cwd: root })
@@ -337,9 +337,10 @@ export function collectLocal({ cwd = process.cwd(), base, mode = 'branch', out }
   }
 
   // Redact any secret files that are part of the committed diff.
+  // Deduplicate: untracked secret files already in secretFiles may appear again.
   const { diffText: redacted, secretFiles: redactedFiles } = redactSecrets(diff)
   diff = redacted
-  secretFiles.push(...redactedFiles)
+  for (const f of redactedFiles) if (!secretFiles.includes(f)) secretFiles.push(f)
 
   const files = parseDiff(diff)
 
@@ -356,19 +357,35 @@ export function collectLocal({ cwd = process.cwd(), base, mode = 'branch', out }
     : []
 
   // Find where the intent comes from.
+  // Priority: --intent flag > intent: config > INTENT_FILES > commit messages > 'none'
+  // Intent files represent the original plan and take precedence over commit messages.
   let intentSource = ''
   let intentBody = ''
-  if (commits.length) {
-    intentSource = `${commits.length} commit message${commits.length === 1 ? '' : 's'}`
+  const intentPath = intent || configData.intent || null
+  if (intentPath) {
+    const abs = join(root, intentPath)
+    if (!existsSync(abs)) throw new Error(`intent file not found: ${intentPath}`)
+    const raw = readFileSync(abs, 'utf8')
+    if (raw.length > 6000) console.log(`intent   note: ${intentPath} is long; showing first 6,000 characters`)
+    intentBody = raw.slice(0, 6000)
+    intentSource = intentPath
   } else {
     for (const f of INTENT_FILES) {
       if (existsSync(join(root, f))) {
-        intentBody = readFileSync(join(root, f), 'utf8').slice(0, 6000)
+        const raw = readFileSync(join(root, f), 'utf8')
+        if (raw.length > 6000) console.log(`intent   note: ${f} is long; showing first 6,000 characters`)
+        intentBody = raw.slice(0, 6000)
         intentSource = f
         break
       }
     }
-    if (!intentSource) intentSource = 'none'
+    if (!intentSource) {
+      if (commits.length) {
+        intentSource = `${commits.length} commit message${commits.length === 1 ? '' : 's'}`
+      } else {
+        intentSource = 'none'
+      }
+    }
   }
 
   const contextFiles = []

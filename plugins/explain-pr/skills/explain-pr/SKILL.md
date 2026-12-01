@@ -46,7 +46,8 @@ Run `collect` from inside the repository for local changes (or pass `--cwd <repo
    It prints the work folder (outside the repo; nothing there gets committed), the files, where the intent comes from, and the context docs it found. The folder holds `pr.diff` and `meta.json`, plus `context/` copies of docs for PRs. If the diff is empty, say so and stop.
 
 2. **Read the change and its surroundings.** Done when you can say in one sentence what changes for whoever meets this change (a user, a caller, an operator).
-   - Read `meta.json`: the title, the intent (`body` for PRs, `commits` for local), any `linkedIssues`, `contextFiles` and `config`.
+   - Read `meta.json`: the title, the intent (`body` for PRs, an intent file path or commit messages for local), any `linkedIssues`, `contextFiles` and `config`.
+   - If `meta.intentSource` is `'none'` and there are no linked issues, ask the user: *"What was this change meant to do?"* before writing the explanation. Never infer intent from the code — the intent is what someone decided to build; the code is what they built.
    - Read all of `pr.diff`.
    - Read each changed file in full at the head and at the base, not just its hunks.
      - Local: read the working-tree file, and get the base with `git show <base.sha>:<path>`.
