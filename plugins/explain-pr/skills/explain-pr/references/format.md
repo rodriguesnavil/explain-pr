@@ -36,7 +36,7 @@ Complete example: `examples/acme-orders/explain.json`.
 }
 ```
 
-- `source`: where the stated intent came from: `"PR description"`, `"commit messages"`, `"linked issue #12"`, or `"none"`.
+- `source`: where the stated intent came from: `"PR description"`, `"commit messages"`, `"linked issue #12"`, a file path such as `".agent/plan.md"`, `"the user"` (when you asked), or `"none"`.
 - `status`, one of:
   - `matches`: the code does what the claim says.
   - `partial`: it does some of it, or only in some cases.
@@ -44,7 +44,7 @@ Complete example: `examples/acme-orders/explain.json`.
   - `unchecked`: it needs the code to run.
   - `unstated`: the code does something important that the description never mentions.
 - Take each concrete claim from the description and the linked issues. Add an `unstated` row for significant changes nobody mentioned (a new dependency, a changed default, a removed path).
-- With no stated intent, set `source: "none"` and leave `checks` empty. The page will say it can only describe what the code does.
+- With no stated intent, ask the user first (SKILL step 2). If they don't answer, set `source: "none"` and leave `checks` empty. The page will say it can only describe what the code does.
 
 ## decisions
 

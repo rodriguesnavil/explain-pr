@@ -13,7 +13,7 @@ It explains the change and doesn't review it. Code quality is a job for your rev
 | Section | What it tells you |
 |---|---|
 | **One-sentence summary** | What changes for whoever meets this change |
-| **Intent vs code** | Each claim from the PR description, commit messages or linked issue, checked against the code: ✓ matches, ~ partial, ✕ mismatch, ? unchecked, plus important changes nobody mentioned |
+| **Intent vs code** | Each claim from the PR description, task file (like `.agent/plan.md`), commit messages or linked issue, checked against the code: ✓ matches, ~ partial, ✕ mismatch, ? unchecked, plus important changes nobody mentioned |
 | **Architecture impact** | New or removed modules, dependencies, APIs, data, config and boundaries, compared with your `CLAUDE.md`, `AGENTS.md`, `.cursor/rules` and ADRs: follows, departs, or introduces a new pattern |
 | **Architecture diagram** | Layered component diagram with **Before / What changed / After** views; hover a box to trace its connections, click it to jump to its code |
 | **Behaviour flows** | Interactive sequence diagrams: pick a case (cache hit, cache miss, Redis down…) and flip between **Before this change** and **With this change**. New calls are marked NEW, removed ones GONE |

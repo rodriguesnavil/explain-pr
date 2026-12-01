@@ -1,13 +1,13 @@
 // Gather everything the agent needs to explain a change, into one work folder:
 //   pr.diff       the diff
-//   meta.json     title, intent (PR body or commit messages), linked issues, files, context files, config
+//   meta.json     title, intent (PR body, intent file or commit messages), linked issues, files, context files, config
 //   context/      copies of architecture/convention docs (PR mode; local mode points at the repo's own files)
 // Read-only: it never checks out, installs or runs the code under review.
 import { createHash } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, writeSync, closeSync } from 'node:fs'
+import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, statSync, writeSync, closeSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { parseDiff, stats } from './diff.mjs'
 
 const CONTEXT_FILES = [
@@ -29,37 +29,63 @@ const MAX_BUFFER = 256 * 1024 * 1024
 
 // Patterns for files that look like secrets.
 const SECRET_NAME_RE = /(?:^|\/)(?:\.env(?:\..+)?|\.?id_rsa[^/]*|credentials[^/]*|[^/]*\.(?:pem|key|p12|pfx|cer|crt|tfvars))$/i
-const SECRET_CONTENT_RE = /AKIA[0-9A-Z]{16}|-----BEGIN [A-Z]+ PRIVATE KEY|sk-live-[0-9a-zA-Z]|sk-proj-[0-9a-zA-Z]/
+// "BEGIN PRIVATE KEY" (PKCS#8, no word before PRIVATE) is the most common form, so the word is optional.
+const SECRET_CONTENT_RE = /AKIA[0-9A-Z]{16}|-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY|sk-live-[0-9a-zA-Z]|sk-proj-[0-9a-zA-Z]|sk-ant-[0-9a-zA-Z]|aws_secret_access_key\s*[=:]|gh[pousr]_[0-9A-Za-z]{20,}|github_pat_[0-9A-Za-z_]{20,}|xox[abprs]-[0-9A-Za-z-]{10,}/i
 
 function looksLikeSecret(path) { return SECRET_NAME_RE.test(path) }
 function containsSecret(text) { return SECRET_CONTENT_RE.test(text) }
 
-// Redact secret file contents from an already-assembled diff text.
+// Hide secret files in an already-assembled diff. A file is hidden when its old or new
+// name looks like a secret file, or when any added or removed line looks like a secret.
+// Paths come from parseDiff, so names with spaces, accents or quotes are handled the same
+// way everywhere. A hidden file keeps its header (name, mode, rename) and loses every hunk
+// line, including unchanged context lines, which can hold secrets too.
 function redactSecrets(diffText) {
   const secretFiles = []
-  const lines = diffText.split('\n')
-  const result = []
-  let inSecretFile = false
-  let inHunk = false
+  const chunks = diffText.split(/\n(?=diff --git )/)
+  const out = chunks.map((chunk) => {
+    if (!chunk.startsWith('diff --git ')) return chunk
+    const [f] = parseDiff(chunk)
+    if (!f) return chunk
+    const lines = chunk.split('\n')
+    const first = lines.findIndex((l) => l.startsWith('@@ '))
+    if (first === -1) return chunk // binary, empty or mode-only: no text to hide
+    const body = lines.slice(first)
+    if (body.some((l) => l.startsWith('+[hidden: ') || l.startsWith('-[hidden: '))) {
+      secretFiles.push(f.path || f.oldPath) // already hidden (untracked file)
+      return chunk
+    }
+    const byName = looksLikeSecret(f.path || '') || looksLikeSecret(f.oldPath || '')
+    const byContent = !byName && body.some((l) => (l[0] === '+' || l[0] === '-') && containsSecret(l))
+    if (!byName && !byContent) return chunk
+    secretFiles.push(f.path || f.oldPath)
+    const why = byName ? 'looks like a secret' : 'contains what looks like a secret'
+    const deleted = f.status === 'deleted'
+    const hidden = [...lines.slice(0, first), deleted ? '@@ -1 +0,0 @@' : '@@ -0,0 +1 @@', `${deleted ? '-' : '+'}[hidden: ${why} — contents not shown]`]
+    return hidden.join('\n') + (chunk.endsWith('\n') ? '\n' : '')
+  })
+  return { diffText: out.join('\n'), secretFiles }
+}
 
-  for (const line of lines) {
-    if (line.startsWith('diff --git ')) { inSecretFile = false; inHunk = false }
-    if (!inSecretFile && line.startsWith('+++ b/')) {
-      const path = line.slice(6)
-      if (looksLikeSecret(path)) { inSecretFile = true; secretFiles.push(path) }
-    }
-    if (inSecretFile) {
-      if (line.startsWith('@@ ')) {
-        result.push(line)
-        result.push('+[hidden: looks like a secret — contents not shown]')
-        inHunk = true
-        continue
-      }
-      if (inHunk && (line.startsWith('+') || line.startsWith('-')) && !line.startsWith('+++') && !line.startsWith('---')) continue
-    }
-    result.push(line)
+// Read an intent file and return its text (first 6,000 characters).
+// - A file named with --intent may be anywhere; a relative path is read from the folder
+//   the command runs in, like any other command-line path.
+// - A file named in the repo's config, or found automatically, must stay inside the repo
+//   (after following symlinks), so a repo can't pull in files from elsewhere on the
+//   machine, such as ~/.aws/credentials.
+// - A file that looks like it holds a secret is refused.
+function readIntent(abs, label, root) {
+  let st
+  try { st = statSync(abs) } catch { throw new Error(`intent file not found: ${label}`) }
+  if (!st.isFile()) throw new Error(`intent must be a file, not a folder: ${label}`)
+  if (root) {
+    const rel = relative(realpathSync(root), realpathSync(abs))
+    if (rel.startsWith('..') || isAbsolute(rel)) throw new Error(`intent file must be inside the repository: ${label}`)
   }
-  return { diffText: result.join('\n'), secretFiles }
+  const raw = readFileSync(abs, 'utf8')
+  if (containsSecret(raw)) throw new Error(`intent file looks like it holds a secret, so it was not used: ${label}`)
+  if (raw.length > 6000) console.log(`intent   note: ${label} is long; showing first 6,000 characters`)
+  return raw.slice(0, 6000)
 }
 
 const run = (cmd, args, opts = {}) => execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: MAX_BUFFER, stdio: ['ignore', 'pipe', 'pipe'], ...opts })
@@ -361,22 +387,21 @@ export function collectLocal({ cwd = process.cwd(), base, mode = 'branch', out, 
   // Intent files represent the original plan and take precedence over commit messages.
   let intentSource = ''
   let intentBody = ''
-  const intentPath = intent || configData.intent || null
-  if (intentPath) {
-    const abs = join(root, intentPath)
-    if (!existsSync(abs)) throw new Error(`intent file not found: ${intentPath}`)
-    const raw = readFileSync(abs, 'utf8')
-    if (raw.length > 6000) console.log(`intent   note: ${intentPath} is long; showing first 6,000 characters`)
-    intentBody = raw.slice(0, 6000)
-    intentSource = intentPath
+  if (intent) {
+    intentBody = readIntent(resolve(process.cwd(), intent), intent, null)
+    intentSource = intent
+  } else if (configData.intent) {
+    intentBody = readIntent(resolve(root, configData.intent), configData.intent, root)
+    intentSource = configData.intent
   } else {
     for (const f of INTENT_FILES) {
-      if (existsSync(join(root, f))) {
-        const raw = readFileSync(join(root, f), 'utf8')
-        if (raw.length > 6000) console.log(`intent   note: ${f} is long; showing first 6,000 characters`)
-        intentBody = raw.slice(0, 6000)
+      if (!existsSync(join(root, f))) continue
+      try {
+        intentBody = readIntent(join(root, f), f, root)
         intentSource = f
         break
+      } catch (e) {
+        console.log(`intent   skipped ${f}: ${e.message}`)
       }
     }
     if (!intentSource) {

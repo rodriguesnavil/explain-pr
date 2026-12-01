@@ -41,14 +41,19 @@ const KNOWN_FLAGS = {
   build: new Set(['html', 'md', 'no-md', 'open', 'force']),
 }
 
+const VALUE_FLAGS = ['pr', 'repo', 'base', 'cwd', 'out', 'intent', 'html', 'md']
+
 function args(argv) {
   const out = { _: [] }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a.startsWith('--')) {
-      const [k, v] = a.slice(2).split('=')
+      const eq = a.indexOf('=')
+      const k = eq === -1 ? a.slice(2) : a.slice(2, eq)
+      const v = eq === -1 ? undefined : a.slice(eq + 1)
       if (v !== undefined) out[k] = v
-      else if (argv[i + 1] && !argv[i + 1].startsWith('--') && ['pr', 'repo', 'base', 'cwd', 'out', 'intent', 'html', 'md'].includes(k)) out[k] = argv[++i]
+      else if (argv[i + 1] && !argv[i + 1].startsWith('--') && VALUE_FLAGS.includes(k)) out[k] = argv[++i]
+      else if (VALUE_FLAGS.includes(k)) throw new Error(`--${k} needs a value`)
       else out[k] = true
     } else out._.push(a)
   }

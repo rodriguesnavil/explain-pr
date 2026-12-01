@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -335,4 +335,93 @@ test('collect (local) redacts untracked secret files', () => {
   assert.match(diff, /hidden.*secret/i, 'redaction placeholder must appear')
   const meta = JSON.parse(readFileSync(join(out, 'meta.json'), 'utf8'))
   assert.ok(meta.secretFiles?.length > 0, 'secretFiles must be listed in meta.json')
+})
+
+// ---------- secret hiding and intent: cases found in stress testing ----------
+const newRepo = () => {
+  const repo = tmp()
+  const g = (...a) => execFileSync('git', a, { cwd: repo, encoding: 'utf8' })
+  g('init', '-q', '-b', 'main')
+  g('config', 'user.email', 't@example.com')
+  g('config', 'user.name', 't')
+  writeFileSync(join(repo, 'a.js'), 'x\n')
+  g('add', '-A')
+  g('commit', '-qm', 'base')
+  return { repo, g }
+}
+const collectIn = (repo, extra = [], opts = {}) => {
+  const out = join(tmp(), 'w')
+  const r = cli(['collect', '--base', 'main', '--cwd', repo, '--out', out, ...extra], opts)
+  return { r, out, diff: () => readFileSync(join(out, 'pr.diff'), 'utf8'), meta: () => JSON.parse(readFileSync(join(out, 'meta.json'), 'utf8')) }
+}
+
+test('committed secret files are hidden: spaces, accents, context lines, deletions, pasted keys', () => {
+  const { repo, g } = newRepo()
+  writeFileSync(join(repo, '.env.production'), 'DB_PASS=ctx-one\nAPI_TOKEN=ctx-two\nDEBUG=false\n')
+  writeFileSync(join(repo, 'old.pem'), '-----BEGIN PRIVATE KEY-----\nDELETEDKEY\n')
+  g('add', '-A'); g('commit', '-qm', 'secrets on main')
+  g('checkout', '-qb', 'feature')
+  writeFileSync(join(repo, '.env.production'), 'DB_PASS=ctx-one\nAPI_TOKEN=ctx-two\nDEBUG=true\n')
+  writeFileSync(join(repo, 'my key.pem'), '-----BEGIN RSA PRIVATE KEY-----\nSPACEKEY\n')
+  writeFileSync(join(repo, 'clé privée.pem'), '-----BEGIN RSA PRIVATE KEY-----\nACCENTKEY\n')
+  writeFileSync(join(repo, 'signer.ts'), 'const k = `-----BEGIN PRIVATE KEY-----\nPASTEDKEY`\n')
+  g('rm', '-q', 'old.pem')
+  g('add', '-A'); g('commit', '-qm', 'feature')
+  const c = collectIn(repo, ['--committed'])
+  assert.equal(c.r.status, 0, c.r.stderr)
+  const diff = c.diff()
+  for (const s of ['ctx-one', 'ctx-two', 'SPACEKEY', 'ACCENTKEY', 'PASTEDKEY', 'DELETEDKEY']) {
+    assert.doesNotMatch(diff, new RegExp(s), `${s} must not appear in the diff`)
+  }
+  const hidden = c.meta().secretFiles.sort()
+  assert.deepEqual(hidden, ['.env.production', 'clé privée.pem', 'my key.pem', 'old.pem', 'signer.ts'].sort())
+})
+
+test('--intent: absolute path, path relative to the current folder, missing value, folder', () => {
+  const { repo, g } = newRepo()
+  g('checkout', '-qb', 'feature')
+  writeFileSync(join(repo, 'b.js'), 'y\n')
+  const abs = join(tmp(), 'intent.md')
+  writeFileSync(abs, 'Add b.js so the totals page loads faster.\n')
+  let c = collectIn(repo, ['--intent', abs])
+  assert.equal(c.r.status, 0, c.r.stderr)
+  assert.match(c.meta().body, /totals page/)
+
+  mkdirSync(join(repo, 'sub'))
+  writeFileSync(join(repo, 'sub', 'why.md'), 'Relative intent.\n')
+  c = collectIn(repo, ['--intent', 'why.md'], { cwd: join(repo, 'sub') })
+  assert.equal(c.r.status, 0, c.r.stderr)
+  assert.match(c.meta().body, /Relative intent/)
+
+  c = collectIn(repo, ['--intent'])
+  assert.notEqual(c.r.status, 0)
+  assert.match(c.r.stderr, /--intent needs a value/)
+
+  c = collectIn(repo, ['--intent', join(repo, 'sub')])
+  assert.notEqual(c.r.status, 0)
+  assert.match(c.r.stderr, /not a folder/)
+})
+
+test('intent from config or auto-detection must stay inside the repo and hold no secrets', () => {
+  const { repo, g } = newRepo()
+  const outside = join(tmp(), 'credentials')
+  writeFileSync(outside, 'aws_secret_access_key = OUTSIDESECRET\n')
+  g('checkout', '-qb', 'feature')
+  writeFileSync(join(repo, '.explain-pr.yml'), `intent: ${join('..', '..', outside)}\n`)
+  let c = collectIn(repo)
+  assert.notEqual(c.r.status, 0)
+  assert.match(c.r.stderr, /inside the repository|not found/)
+
+  writeFileSync(join(repo, '.explain-pr.yml'), 'base: main\n')
+  mkdirSync(join(repo, '.agent'))
+  symlinkSync(outside, join(repo, '.agent', 'plan.md'))
+  c = collectIn(repo)
+  assert.equal(c.r.status, 0, c.r.stderr)
+  assert.doesNotMatch(readFileSync(join(c.out, 'meta.json'), 'utf8'), /OUTSIDESECRET/)
+  assert.equal(c.meta().intentSource === '.agent/plan.md', false)
+
+  writeFileSync(join(repo, '.agent', 'intent.md'), 'Use API_KEY=sk-live-999999 for testing\n')
+  c = collectIn(repo)
+  assert.equal(c.r.status, 0, c.r.stderr)
+  assert.doesNotMatch(readFileSync(join(c.out, 'meta.json'), 'utf8'), /sk-live-999999/)
 })

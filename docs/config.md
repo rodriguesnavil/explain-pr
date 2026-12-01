@@ -6,6 +6,10 @@ Optional. Put it at the root of a repository (`.explain-pr.yaml`, `.explain-pr.y
 # Default base branch for local changes (otherwise origin's default branch).
 base: main
 
+# Where the intent for local changes lives (a file inside this repo).
+# Without it, collect looks for .agent/plan.md, .agent/intent.md, .claude/intent.md, TASK.md, .task.md.
+intent: docs/current-task.md
+
 # Your architecture's layers, top to bottom. The diagram uses these names.
 layers: [ui, api, domain, data, infra]
 
@@ -38,6 +42,7 @@ paths:
 | Key | Effect |
 |---|---|
 | `base` | Passed to `collect --base` for local changes |
+| `intent` | File to use as the intent for local changes. Must be inside the repo. `--intent` overrides it |
 | `layers` | Used as `architecture.diagram.layers` |
 | `context` | Read in addition to the standard convention docs |
 | `skip` | Matching files are put in `skip` groups |

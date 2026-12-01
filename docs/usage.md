@@ -42,7 +42,14 @@ After the review agent approves a change, run the explain-pr skill on the curren
 Do not commit until I've confirmed the explanation matches what I asked for.
 ```
 
-The page's **Intent vs code** section compares the change against the commit messages, or against the task description if you paste it in. Ask: "explain this branch; the intent was: <your original task>". The agent will check each part of your task against what was built.
+The page's **Intent vs code** section checks the change against what you meant to build. `collect` looks for the intent in this order, and uses the first one it finds:
+
+1. a file you name: `--intent <file>` (a relative path is read from the folder you run the command in)
+2. `intent: <file>` in `.explain-pr.yml` (must be inside the repo)
+3. the first of these files in the repo: `.agent/plan.md`, `.agent/intent.md`, `.claude/intent.md`, `TASK.md`, `.task.md`
+4. the commit messages on the branch
+
+If none of these exist, the agent asks you what the change was meant to do. It never guesses the intent from the code. You can also give it in the request: "explain this branch; the intent was: <your original task>".
 
 ## Updating after new commits
 
