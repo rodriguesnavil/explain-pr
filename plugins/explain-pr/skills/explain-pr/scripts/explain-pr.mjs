@@ -117,7 +117,14 @@ export function main(argv = process.argv.slice(2)) {
     console.log(`workdir  ${meta.workDir}`)
     console.log(`change   ${meta.number ? `${meta.repo} #${meta.number}` : `${meta.repo} ${meta.branch} (${meta.mode}, base ${meta.base.ref})`}: ${meta.title}`)
     console.log(`diff     ${s.files} files, +${s.add} −${s.del}`)
-    for (const f of meta.files) console.log(`         ${f.status.padEnd(8)} ${f.path} (+${f.add} −${f.del}, ${f.hunks} hunk${f.hunks === 1 ? '' : 's'})`)
+    if (meta.files.length <= 300) {
+      for (const f of meta.files) console.log(`         ${f.status.padEnd(8)} ${f.path} (+${f.add} −${f.del}, ${f.hunks} hunk${f.hunks === 1 ? '' : 's'})`)
+    } else {
+      const byStatus = {}
+      for (const f of meta.files) byStatus[f.status] = (byStatus[f.status] || 0) + 1
+      const summary = Object.entries(byStatus).map(([k, n]) => `${n} ${k}`).join(', ')
+      console.log(`         (${summary} — too many to list)`)
+    }
     console.log(`intent   ${meta.intentSource}${meta.linkedIssues.length ? ` + ${meta.linkedIssues.length} linked issue(s)` : ''}`)
     console.log(`context  ${meta.contextFiles.length ? meta.contextFiles.map((c) => c.savedAs || c.path).join(', ') : 'none found'}`)
     if (meta.config) console.log(`config   ${meta.config}`)

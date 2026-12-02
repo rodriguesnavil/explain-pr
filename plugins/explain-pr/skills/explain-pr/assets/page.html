@@ -863,7 +863,11 @@ footer { color: var(--ink-3); font-size: 12.5px; padding: 36px 0 50px; }
         st[1] !== 'modified' ? h('span', { class: 'badge ' + st[0], text: st[1] }) : null,
         h('span', { class: 'plus', text: '+' + f.add }), h('span', { class: 'minus', text: '−' + f.del })))
     if (f.binary || !f.hunks.length) {
-      add(det, h('div', { class: 'binary', text: f.binary ? 'Binary file: no text diff.' : 'No content changes (mode or rename only).' }))
+      var noContentMsg = f.binary ? 'Binary file: no text diff.'
+        : f.status === 'added' ? 'New empty file.'
+        : f.status === 'deleted' ? 'Empty file removed.'
+        : 'No content changes (mode or rename only).'
+      add(det, h('div', { class: 'binary', text: noContentMsg }))
       return det
     }
     var hash = EXT_HASH.test(f.path)

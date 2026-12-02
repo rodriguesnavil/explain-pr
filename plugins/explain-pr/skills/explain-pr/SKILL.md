@@ -49,7 +49,7 @@ Run `collect` from inside the repository for local changes (or pass `--cwd <repo
    - Read `meta.json`: the title, the intent (`body` for PRs, an intent file path or commit messages for local), any `linkedIssues`, `contextFiles` and `config`.
    - If `meta.intentSource` is `'none'` and there are no linked issues, ask the user: *"What was this change meant to do?"* before writing the explanation. Never infer intent from the code — the intent is what someone decided to build; the code is what they built.
    - Read all of `pr.diff`.
-   - Read each changed file in full at the head and at the base, not just its hunks.
+   - Read each changed file in full at the head and at the base, not just its hunks. **Never read, `git show` or `grep` any file listed in `meta.secretFiles`.**
      - Local: read the working-tree file, and get the base with `git show <base.sha>:<path>`.
      - PR: `gh api "repos/<o>/<r>/contents/<path>?ref=<sha>" --jq .content | base64 -d`.
    - Read the context docs (CLAUDE.md, AGENTS.md, ARCHITECTURE.md, `.cursor/rules`, ADRs) and the config. They tell you the intended architecture and its conventions.
